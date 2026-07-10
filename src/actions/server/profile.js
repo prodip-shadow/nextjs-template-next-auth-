@@ -7,15 +7,20 @@ import bcrypt from 'bcryptjs';
 import nodemailer from 'nodemailer';
 
 // Transporter configuration for SMTP
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: parseInt(process.env.SMTP_PORT || '587'),
-  secure: process.env.SMTP_PORT === '465',
-  auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASS,
-  },
-});
+let transporter;
+if (process.env.SMTP_HOST) {
+  transporter = nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port: parseInt(process.env.SMTP_PORT || '587'),
+    secure: process.env.SMTP_PORT === '465',
+    auth: {
+      user: process.env.SMTP_USER,
+      pass: process.env.SMTP_PASS,
+    },
+  });
+} else {
+  console.warn("WARNING: SMTP_HOST is not defined in environment variables. Email service is disabled.");
+}
 
 export const updateProfile = async (payload) => {
   try {
@@ -90,6 +95,10 @@ import crypto from 'crypto';
 
 export const sendForgotPasswordCode = async () => {
   try {
+    if (!transporter) {
+      return { success: false, message: 'Email service is not configured (SMTP settings missing).' };
+    }
+
     const session = await getServerSession(authOptions);
     if (!session || !session.user || !session.user.email) {
       return { success: false, message: 'Unauthorized' };

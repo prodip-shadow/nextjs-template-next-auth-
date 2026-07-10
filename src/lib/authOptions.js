@@ -3,28 +3,27 @@ import CredentialsProvider from 'next-auth/providers/credentials';
 import GoogleProvider from 'next-auth/providers/google';
 import bcrypt from 'bcryptjs';
 
-
-
-export const authOptions = {
-  // Configure one or more authentication providers
-  providers: [
-    CredentialsProvider({
-      // The name to display on the sign in form (e.g. 'Sign in with...')
-      name: 'Email and Password',
-      // forms inputs
-      credentials: {
-        email: { label: 'Email', type: 'email', placeholder: 'user@gmail.com' },
-        password: {
-          label: 'Password',
-          type: 'password',
-          placeholder: '••••••••',
-        },
+const providers = [
+  CredentialsProvider({
+    name: 'Email and Password',
+    credentials: {
+      email: { label: 'Email', type: 'email', placeholder: 'user@gmail.com' },
+      password: {
+        label: 'Password',
+        type: 'password',
+        placeholder: '••••••••',
       },
-        async authorize(credentials, req) {
-          console.log(credentials);
-        // my own login logic
-        const { email, password } = credentials;
-        // const user = userList.find((u) => u.name == username);
+    },
+    async authorize(credentials, req) {
+      console.log(credentials);
+      const { email, password } = credentials;
+
+      if (!process.env.MONGODB_URI) {
+        console.warn("Authentication skipped: MONGODB_URI is not defined.");
+        return null;
+      }
+
+      try {
         const user = await dbConnect('users').findOne({ email });
         if (!user) {
           return null;
@@ -33,17 +32,35 @@ export const authOptions = {
         if (isPasswordOk) {
           return user;
         }
-        return null;
-      },
-    }),
+      } catch (error) {
+        console.error("Authentication error:", error);
+      }
+      return null;
+    },
+  }),
+];
+
+if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+  providers.push(
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-    }),
-  ],
+    })
+  );
+} else {
+  console.warn("WARNING: Google credentials (GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET) are not defined. Google login is disabled.");
+}
+
+export const authOptions = {
+  providers,
+  secret: process.env.NEXTAUTH_SECRET || 'next-auth-fallback-secret-key-12345',
   callbacks: {
     async signIn({ user, account, profile, email, credentials }) {
       try {
+        if (!process.env.MONGODB_URI) {
+          console.warn("signIn callback: MONGODB_URI is not defined. Skipping database sync.");
+          return true; // Return true to allow sign in, or false to reject if database is required
+        }
         const payload = {
           ...user,
           provider: account.provider,
@@ -54,19 +71,16 @@ export const authOptions = {
         if (!user?.email) {
           return false;
         }
-        const isExist = await dbConnect('users').findOne({ email: user.email,providerId:account.providerAccountId });
+        const isExist = await dbConnect('users').findOne({ email: user.email, providerId: account.providerAccountId });
         if (!isExist) {
-          const result = await dbConnect('users').insertOne(payload);
+          await dbConnect('users').insertOne(payload);
         }
         return true;
       } catch (error) {
+        console.error("signIn callback error:", error);
         return false;
       }
     },
-    // async redirect({ url, baseUrl }) {
-    //   return baseUrl;
-    // },
-
     async session({ session, token }) {
       if (token) {
         session.role = token.role;
@@ -96,15 +110,23 @@ export const authOptions = {
         if (session.image !== undefined) token.picture = session.image;
         if (session.role !== undefined) token.role = session.role;
       } else if (token.email && (!token.role || !token.provider)) {
-        const dbUser = await dbConnect('users').findOne({
-          email: token.email,
-        });
+        if (!process.env.MONGODB_URI) {
+          console.warn("jwt callback: MONGODB_URI is not defined. Skipping user role lookup.");
+          return token;
+        }
+        try {
+          const dbUser = await dbConnect('users').findOne({
+            email: token.email,
+          });
 
-        if (dbUser) {
-          token.role = dbUser.role;
-          token.name = dbUser.name;
-          token.picture = dbUser.image;
-          token.provider = dbUser.provider || 'credentials';
+          if (dbUser) {
+            token.role = dbUser.role;
+            token.name = dbUser.name;
+            token.picture = dbUser.image;
+            token.provider = dbUser.provider || 'credentials';
+          }
+        } catch (error) {
+          console.error("jwt callback database error:", error);
         }
       }
       return token;
