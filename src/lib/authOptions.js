@@ -67,23 +67,44 @@ export const authOptions = {
     //   return baseUrl;
     // },
 
-    async session({ session, token, user }) {
+    async session({ session, token }) {
       if (token) {
         session.role = token.role;
+        if (session.user) {
+          session.user.name = token.name;
+          session.user.email = token.email;
+          session.user.image = token.picture;
+          session.user.provider = token.provider;
+        }
       }
       return session;
     },
-    async jwt({ token, user, account, profile, isNewUser }) {
+    async jwt({ token, user, account, trigger, session }) {
       if (user) {
         token.email = user.email;
+        token.name = user.name;
+        token.picture = user.image;
+        token.role = user.role || 'user';
+        if (account) {
+          token.provider = account.provider;
+        }
       }
-      if (token.email) {
+
+      if (trigger === 'update' && session) {
+        if (session.name !== undefined) token.name = session.name;
+        if (session.email !== undefined) token.email = session.email;
+        if (session.image !== undefined) token.picture = session.image;
+        if (session.role !== undefined) token.role = session.role;
+      } else if (token.email && (!token.role || !token.provider)) {
         const dbUser = await dbConnect('users').findOne({
           email: token.email,
         });
 
         if (dbUser) {
           token.role = dbUser.role;
+          token.name = dbUser.name;
+          token.picture = dbUser.image;
+          token.provider = dbUser.provider || 'credentials';
         }
       }
       return token;
